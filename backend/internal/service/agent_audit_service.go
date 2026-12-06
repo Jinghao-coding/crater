@@ -18,6 +18,7 @@ const (
 	auditToolError      = "error"
 	auditToolSuperseded = "superseded"
 	auditRunUnconfirmed = "unconfirmed"
+	auditRunUnavailable = "unavailable"
 )
 
 type AdminAgentAuditDetail struct {
@@ -264,7 +265,7 @@ func auditFailureReason(errorMessage string) string {
 	case strings.Contains(text, "回答保存失败"), strings.Contains(text, "failed to save agent response"):
 		return "saveFailed"
 	case strings.Contains(text, "ai 服务或平台数据暂不可用"), strings.Contains(text, "failed to request agent runtime"):
-		return "unavailable"
+		return auditRunUnavailable
 	default:
 		return auditUnknown
 	}
