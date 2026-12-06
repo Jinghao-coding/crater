@@ -96,6 +96,14 @@ preview: ## 👀 Preview production build
 	pnpm preview
 
 ## 🧪 Testing & Quality Assurance
+.PHONY: test-model-download
+test-model-download: ## Check shared model/dataset download result warnings.
+	node --test hack/model_download_result.test.mjs
+
+.PHONY: test-tensorboard-templates
+test-tensorboard-templates: ## Check saved job template compatibility, including TensorBoard log directories.
+	node --test hack/tensorboard_template_migration.test.mjs
+
 .PHONY: lint
 lint: ## 🔍 Run ESLint and TypeScript checks
 	@echo "$(YELLOW)Running TypeScript checks...$(RESET)"
@@ -104,7 +112,7 @@ lint: ## 🔍 Run ESLint and TypeScript checks
 	pnpm eslint .
 
 .PHONY: pre-commit-check
-pre-commit-check: ## Run pre-commit checks (lint and lint-staged).
+pre-commit-check: test-model-download test-tensorboard-templates test-job-phases test-agent-assistant ## Run pre-commit checks (tests, lint and lint-staged).
 	@echo "$(BLUE)Checking translation file format...$(RESET)"
 	@if [ -z "$(PYTHON)" ]; then \
 		echo "$(RED)❌ Python interpreter not found (python3/python).$(RESET)"; \
@@ -130,6 +138,10 @@ pre-commit-check: ## Run pre-commit checks (lint and lint-staged).
 		echo "$(RED)❌ Frontend lint-staged failed!$(RESET)"; \
 		exit 1; \
 	fi
+
+.PHONY: test-agent-assistant
+test-agent-assistant: ## Check Agent guidance, progress and navigation behavior.
+	node --test hack/agent_assistant.test.mjs hack/agent_navigation.test.mjs
 
 .PHONY: lint-fix
 lint-fix: ## 🔧 Fix ESLint issues automatically
@@ -165,7 +177,9 @@ format-translation: ## 🌐 Format translation files
 .PHONY: test
 test: ## 🧪 Run tests
 	@echo "$(CYAN)Running tests...$(RESET)"
-	@echo "$(YELLOW)Note: Add test command to package.json if needed$(RESET)"
+	pnpm test
+	pnpm test:data-list
+	pnpm test:pagination
 
 ## 🛡️  Code Generation & Backend Integration
 .PHONY: generate-error-code
@@ -203,3 +217,7 @@ backend-help: ## ❓ Show backend server startup instructions
 
 # 默认目标
 .DEFAULT_GOAL := help
+
+.PHONY: test-job-phases
+test-job-phases: ## Verify shared job-phase fixtures, metadata reuse and request encoding.
+	node --test hack/job_phase_filter.test.mjs

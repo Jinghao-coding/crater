@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { t } from 'i18next'
 import { useAtomValue } from 'jotai'
@@ -44,6 +44,18 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
+import { AgentActionButton } from '@/components/agent/agent-action-button'
+import { agentFormCapabilities } from '@/components/agent/form-capabilities'
+import {
+  jobFormGuidance,
+  jobTensorboardLogDirField,
+  singleJobShellOptions,
+} from '@/components/agent/job-form-guidance'
+import {
+  defineAgentFormFields,
+  useAgentFormCapability,
+} from '@/components/agent/use-agent-form-capability'
+import { useAgentJobSubmission } from '@/components/agent/use-agent-job-submission'
 import TipBadge from '@/components/badge/tip-badge'
 import { VolumeMountsCard } from '@/components/form/data-mount-form-field'
 import { EnvFormCard } from '@/components/form/env-form-field'
@@ -54,8 +66,8 @@ import { ForwardFormCard } from '@/components/form/forward-form-field'
 import { ImageFormField } from '@/components/form/image-form-field'
 import { OtherOptionsFormCard } from '@/components/form/other-options-form-field'
 import { ResourceFormFields } from '@/components/form/resource-form-field'
-import { ScheduleTypeFormField } from '@/components/form/schedule-type-form-field'
 import { TemplateInfo } from '@/components/form/template-info'
+import { TensorboardLogDirFormField } from '@/components/form/tensorboard-log-dir-form-field'
 import { MetadataFormCustom } from '@/components/form/types'
 import { CreateBillingBlockDialog } from '@/components/job/create-billing-block-dialog'
 import { JobSubmitButton } from '@/components/job/job-submit-button'
@@ -63,8 +75,7 @@ import { PublishConfigForm, publishValidateSearch } from '@/components/job/publi
 import CardTitle from '@/components/label/card-title'
 import PageTitle from '@/components/layout/page-title'
 
-import { apiContextPrequeueStatus } from '@/services/api/context'
-import { ScheduleType, apiTrainingCreate } from '@/services/api/vcjob'
+import { apiTrainingCreate } from '@/services/api/vcjob'
 
 import { useJobCreateBillingBlockDialog } from '@/hooks/use-job-create-billing-block'
 
@@ -84,6 +95,7 @@ import {
   volumeMountsSchema,
 } from '@/utils/form'
 import { atomUserInfo } from '@/utils/store'
+import { getDefaultTensorboardLogDir, withTensorboardLogDirEnv } from '@/utils/tensorboard'
 import { showErrorToast } from '@/utils/toast'
 
 export const Route = createFileRoute('/portal/jobs/new/single-job')({
@@ -104,17 +116,136 @@ const markdown = `## 运行规则
 
 const formSchema = z.object({
   jobName: jobNameSchema,
+  sysAdminEnabled: z.boolean().default(false),
   task: taskSchema,
+  // Keep this additive field optional so existing custom-job templates remain valid.
+  tensorboardLogDir: z
+    .string()
+    .refine(
+      (value) => value === '' || value.startsWith('/'),
+      t('tensorboard.singleJob.absolutePath')
+    )
+    .optional(),
   envs: envsSchema,
   volumeMounts: volumeMountsSchema,
   nodeSelector: nodeSelectorSchema,
-  alertEnabled: z.boolean().default(true),
+  alertEnabled: z.boolean().default(false),
   cpuPinningEnabled: z.boolean().default(false),
   forwards: forwardsSchema,
-  scheduleType: z.nativeEnum(ScheduleType).default(ScheduleType.Normal),
 })
 
 type FormSchema = z.infer<typeof formSchema>
+
+const agentFields = defineAgentFormFields<FormSchema>()([
+  {
+    path: 'jobName',
+    label: 'craterAgent.formFields.jobName',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.image.imageLink',
+    ...jobFormGuidance.image,
+    label: 'craterAgent.formFields.image',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.cpu',
+    ...jobFormGuidance.cpu,
+    label: 'craterAgent.formFields.cpu',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.memory',
+    ...jobFormGuidance.memory,
+    label: 'craterAgent.formFields.memory',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.gpu.count',
+    ...jobFormGuidance.gpuCount,
+    label: 'craterAgent.formFields.acceleratorCount',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.gpu.model',
+    ...jobFormGuidance.gpuModel,
+    label: 'craterAgent.formFields.acceleratorModel',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.shell',
+    ...jobFormGuidance.shell,
+    label: 'craterAgent.formFields.shell',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.command',
+    ...jobFormGuidance.command,
+    label: 'craterAgent.formFields.command',
+    valueType: 'script',
+  },
+  {
+    path: 'task.workingDir',
+    ...jobFormGuidance.workingDir,
+    label: 'craterAgent.formFields.workingDirectory',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'volumeMounts',
+    ...jobFormGuidance.mounts,
+    label: 'craterAgent.formFields.volumeMounts',
+    valueType: 'volume-mount-array',
+    includeCurrentValue: true,
+  },
+  { path: 'forwards', label: 'craterAgent.formFields.portForwarding', valueType: 'forward-array' },
+  {
+    path: 'alertEnabled',
+    label: 'craterAgent.formFields.alerts',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'cpuPinningEnabled',
+    label: 'craterAgent.formFields.cpuPinning',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.enable',
+    label: 'craterAgent.formFields.restrictNodes',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.mode',
+    label: 'craterAgent.formFields.nodeMode',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.nodes',
+    ...jobFormGuidance.nodes,
+    label: 'craterAgent.formFields.nodes',
+    valueType: 'string-array',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'envs',
+    ...jobFormGuidance.environment,
+    label: 'craterAgent.formFields.environmentVariables',
+    valueType: 'env-array',
+    description: 'Adds or updates ordinary variables by name; existing variables are preserved.',
+  },
+  jobTensorboardLogDirField,
+])
 
 const dataProcessor = (data: FormSchema) => {
   // 处理镜像字段兼容性
@@ -139,9 +270,6 @@ const dataProcessor = (data: FormSchema) => {
       enabled: false,
     }
   }
-  if (data.scheduleType === undefined) {
-    data.scheduleType = ScheduleType.Normal
-  }
   return data
 }
 
@@ -156,30 +284,37 @@ function RouteComponent() {
   const user = useAtomValue(atomUserInfo)
   const { billingBlockDialogOpen, setBillingBlockDialogOpen, handleJobCreateError } =
     useJobCreateBillingBlockDialog()
-  const { data: prequeueStatusData } = useQuery({
-    queryKey: ['context', 'prequeue'],
-    queryFn: () => apiContextPrequeueStatus().then((res) => res.data),
-  })
-  const isBackfillEnabled = prequeueStatusData?.backfillEnabled ?? false
-  const { mutate: createTask, isPending } = useMutation({
-    mutationFn: (values: FormSchema) =>
-      apiTrainingCreate({
+  const { captureJobSubmissionScope, attachCreatedJob } = useAgentJobSubmission()
+  const {
+    mutate: createTask,
+    isPending,
+    status,
+    error,
+  } = useMutation({
+    onMutate: captureJobSubmissionScope,
+    mutationFn: (values: FormSchema) => {
+      const tensorboardLogDir =
+        values.tensorboardLogDir?.trim() || getDefaultTensorboardLogDir(`/home/${user?.name ?? ''}`)
+
+      return apiTrainingCreate({
         name: values.jobName,
+        sysAdminEnabled: values.sysAdminEnabled,
         resource: convertToResourceList(values.task.resource),
         image: values.task.image,
         shell: values.task.shell,
         command: values.task.command,
         workingDir: values.task.workingDir,
         volumeMounts: values.volumeMounts,
-        envs: values.envs,
+        envs: withTensorboardLogDirEnv(values.envs, tensorboardLogDir),
         forwards: values.forwards,
         alertEnabled: values.alertEnabled,
         cpuPinningEnabled: values.cpuPinningEnabled,
-        scheduleType: isBackfillEnabled ? values.scheduleType : ScheduleType.Normal,
         selectors: buildNodeSelectors(values.nodeSelector),
         template: exportToJsonString(MetadataFormCustom, values),
-      }),
-    onSuccess: async (_, { jobName }) => {
+      })
+    },
+    onSuccess: async (response, { jobName }, submissionScope) => {
+      attachCreatedJob(response, submissionScope)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['job'] }),
         queryClient.invalidateQueries({ queryKey: ['aitask', 'stats'] }),
@@ -201,6 +336,7 @@ function RouteComponent() {
     resolver: zodResolver(formSchema),
     defaultValues: {
       jobName: '',
+      sysAdminEnabled: false,
       task: {
         taskName: 'training',
         replicas: 1,
@@ -209,7 +345,7 @@ function RouteComponent() {
           imageLink: '',
           archs: [],
         },
-        shell: '/crater-start.sh',
+        shell: singleJobShellOptions[0].value,
         command: '',
         workingDir: '/home/' + user?.name,
         ports: [],
@@ -221,16 +357,34 @@ function RouteComponent() {
           mountPath: `/home/${user?.name}`,
         },
       ],
+      tensorboardLogDir: '',
       envs: [],
-      alertEnabled: true,
+      alertEnabled: false,
       cpuPinningEnabled: false,
-      scheduleType: ScheduleType.Normal,
       nodeSelector: {
         enable: false,
         mode: NodeSelectorMode.Include,
         nodes: [],
       },
       forwards: [],
+    },
+  })
+
+  useAgentFormCapability({
+    capability: agentFormCapabilities.singleJob,
+    fields: agentFields,
+    form,
+    submission: { status, error },
+    adapter: {
+      options: () => ({
+        'task.shell': {
+          items: singleJobShellOptions.map(({ value, shell, identity }) => ({
+            value,
+            label: `${shell} (${t(`craterAgent.shellIdentity.${identity}`)})`,
+          })),
+          total: singleJobShellOptions.length,
+        },
+      }),
     },
   })
 
@@ -262,6 +416,15 @@ function RouteComponent() {
             tipContent={`版本 ${MetadataFormCustom.version}`}
           >
             <div className="items-centor flex w-full flex-wrap justify-start gap-2 sm:w-fit sm:flex-nowrap sm:justify-end sm:gap-3">
+              <AgentActionButton
+                context={{
+                  action: 'assist-form',
+                  title: '单机作业辅助填写',
+                  prompt: '说明脚本、镜像、挂载和资源需求，Agent 将生成可确认的表单修改建议。',
+                  route: agentFormCapabilities.singleJob.route,
+                  capabilityId: agentFormCapabilities.singleJob.id,
+                }}
+              />
               <FormImportButton
                 metadata={MetadataFormCustom}
                 form={form}
@@ -321,10 +484,8 @@ function RouteComponent() {
                     vgpuEnabled: 'task.resource.vgpu.enabled',
                     vgpuModels: 'task.resource.vgpu.models',
                   }}
-                  scheduleTypePath={isBackfillEnabled ? 'scheduleType' : undefined}
                 />
                 <ImageFormField form={form} name="task.image" />
-                {isBackfillEnabled && <ScheduleTypeFormField form={form} name="scheduleType" />}
                 <FormField
                   control={form.control}
                   name="task.shell"
@@ -340,35 +501,27 @@ function RouteComponent() {
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem
-                              value="/crater-start.sh"
-                              className="flex items-center justify-between"
-                            >
-                              <span className="font-mono">bash</span>
-                              <TipBadge title={'普通用户'} />
-                            </SelectItem>
-                            <SelectItem value="bash" className="flex items-center justify-between">
-                              <span className="font-mono">bash</span>
-                              <TipBadge
-                                className="text-highlight-purple bg-highlight-purple/15"
-                                title={'ROOT 用户'}
-                              />
-                            </SelectItem>
-                            <SelectItem value="sh" className="flex items-center justify-between">
-                              <span className="font-mono">sh</span>
-                              <TipBadge
-                                className="text-highlight-purple bg-highlight-purple/15"
-                                title={'ROOT 用户'}
-                              />
-                            </SelectItem>
+                            {singleJobShellOptions.map(({ value, shell, identity }) => (
+                              <SelectItem
+                                key={value}
+                                value={value}
+                                className="flex items-center justify-between"
+                              >
+                                <span className="font-mono">{shell}</span>
+                                <TipBadge
+                                  className={
+                                    identity === 'root'
+                                      ? 'text-highlight-purple bg-highlight-purple/15'
+                                      : undefined
+                                  }
+                                  title={t(`craterAgent.shellIdentity.${identity}`)}
+                                />
+                              </SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </FormControl>
-                      <FormDescription>
-                        选择用于执行命令的
-                        <span className="mx-0.5 font-mono">shell</span>，默认为
-                        <span className="mx-0.5 font-mono">bash</span>
-                      </FormDescription>
+                      <FormDescription>{t(jobFormGuidance.shell.usageGuide)}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -389,11 +542,7 @@ conda activate base;
 ./start.sh;`}
                         />
                       </FormControl>
-                      <FormDescription>
-                        可通过
-                        <span className="mx-0.5 font-mono">;</span>{' '}
-                        拆分多行命令。若不输入，将使用镜像的启动命令
-                      </FormDescription>
+                      <FormDescription>{t(jobFormGuidance.command.usageGuide)}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -410,13 +559,23 @@ conda activate base;
                       <FormControl>
                         <Input {...field} className="font-mono" />
                       </FormControl>
-                      <FormDescription>
-                        默认为用户主目录
-                        <span className="mx-0.5 font-mono">/home/{user?.name}</span>
-                        ，重启后数据不会丢失
-                      </FormDescription>
+                      <FormDescription>{t(jobFormGuidance.workingDir.usageGuide)}</FormDescription>
                       <FormMessage />
                     </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="tensorboardLogDir"
+                  render={({ field }) => (
+                    <TensorboardLogDirFormField
+                      defaultPath={getDefaultTensorboardLogDir(
+                        `/home/${user?.name ?? '<user>'}`,
+                        '<unique-job-name>'
+                      )}
+                      descriptionKey="tensorboard.singleJob.logDirDescription"
+                      inputProps={{ ...field, value: field.value ?? '' }}
+                    />
                   )}
                 />
               </CardContent>
@@ -446,6 +605,7 @@ conda activate base;
             <ForwardFormCard form={form} />
             <EnvFormCard form={form} open={envOpen} setOpen={setEnvOpen} />
             <OtherOptionsFormCard
+              sysAdminEnabledPath="sysAdminEnabled"
               form={form}
               alertEnabledPath="alertEnabled"
               cpuPinningEnabledPath="cpuPinningEnabled"

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/imroc/req/v3"
@@ -55,7 +56,7 @@ func TestJobClientAdminListRoute(t *testing.T) {
 		if got := r.URL.Query().Get("days"); got != "-1" {
 			t.Errorf("days = %q, want -1", got)
 		}
-		writeJobTestResponse(t, w, Page[JobInfo]{})
+		writeJobTestResponse(t, w, Page[JobInfo]{Items: []JobInfo{}, Page: 1, PageSize: DefaultCLIPageSize})
 	})
 
 	page, err := client.ListJobs(JobListOptions{Admin: true, Days: -1})
@@ -214,29 +215,25 @@ func TestListJobsSendsPagingAndServerFilters(t *testing.T) {
 		if !reflect.DeepEqual(query["job_type"], []string{"jupyter", "pytorch"}) {
 			t.Fatalf("unexpected job types: %v", query["job_type"])
 		}
-		if !reflect.DeepEqual(query["schedule_type"], []string{"1", "0"}) {
-			t.Fatalf("unexpected schedule types: %v", query["schedule_type"])
-		}
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(Response[Page[JobInfo]]{
-			Data: Page[JobInfo]{Items: []JobInfo{{Name: "job"}}, Total: 1, Page: 2, PageSize: 25},
+			Data: Page[JobInfo]{Items: []JobInfo{{Name: "job"}}, Total: 26, Page: 2, PageSize: 25},
 		})
 	})
 
 	page, err := client.ListJobs(JobListOptions{
-		ListOptions:   ListOptions{Page: 2, PageSize: 25, Sort: "-createdAt"},
-		All:           true,
-		Days:          14,
-		Search:        "demo",
-		Statuses:      []string{"Running", "Pending"},
-		JobTypes:      []string{"jupyter", "pytorch"},
-		ScheduleTypes: []int{1, 0},
-		Node:          "gpu-01",
+		ListOptions: ListOptions{Page: 2, PageSize: 25, Sort: "-createdAt"},
+		All:         true,
+		Days:        14,
+		Search:      "demo",
+		Statuses:    []string{"Running", "Pending"},
+		JobTypes:    []string{"jupyter", "pytorch"},
+		Node:        "gpu-01",
 	})
 	if err != nil {
 		t.Fatalf("ListJobs returned error: %v", err)
 	}
-	if page.Total != 1 || len(page.Items) != 1 {
+	if page.Total != 26 || len(page.Items) != 1 {
 		t.Fatalf("unexpected page: %#v", page)
 	}
 }
@@ -265,7 +262,7 @@ func TestListJobsSendsShortcutJobTypes(t *testing.T) {
 				if got := request.URL.Query()["job_type"]; !reflect.DeepEqual(got, tt.want) {
 					t.Fatalf("job_type = %v, want %v", got, tt.want)
 				}
-				writeJobTestResponse(t, writer, Page[JobInfo]{})
+				writeJobTestResponse(t, writer, Page[JobInfo]{Items: []JobInfo{}, Page: 1, PageSize: DefaultCLIPageSize})
 			})
 
 			if _, err := client.ListJobs(tt.options); err != nil {
@@ -279,6 +276,7 @@ func TestFetchAllJobPagesSequentially(t *testing.T) {
 	requested := make([]string, 0, 2)
 	client := jobTestClient(t, func(writer http.ResponseWriter, request *http.Request) {
 		page := request.URL.Query().Get("page")
+		pageNumber, _ := strconv.Atoi(page)
 		requested = append(requested, page)
 		items := map[string][]JobInfo{
 			"1": {{Name: "job-1"}, {Name: "job-2"}},
@@ -286,7 +284,7 @@ func TestFetchAllJobPagesSequentially(t *testing.T) {
 		}[page]
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(Response[Page[JobInfo]]{
-			Data: Page[JobInfo]{Items: items, Total: 3, PageSize: 2},
+			Data: Page[JobInfo]{Items: items, Total: 3, Page: pageNumber, PageSize: 2},
 		})
 	})
 
@@ -301,5 +299,50 @@ func TestFetchAllJobPagesSequentially(t *testing.T) {
 	}
 	if len(items) != 3 {
 		t.Fatalf("unexpected items: %#v", items)
+	}
+}
+
+func TestJobCreateSysAdminOptInIsExplicit(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "default", true: "requested"}[enabled], func(t *testing.T) {
+			client := jobTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				body := decodeJobTestBody(t, r)
+				value, present := body["sysAdminEnabled"]
+				if enabled && (!present || value != true) {
+					t.Fatalf("explicit request lost: %#v", body)
+				}
+				if !enabled && present && value != false {
+					t.Fatalf("default unexpectedly enabled: %#v", body)
+				}
+				writeJobTestResponse(t, w, map[string]interface{}{})
+			})
+			if _, err := client.CreateJupyterJob(CreateInteractiveJobRequest{JobCommonRequest: JobCommonRequest{Name: "job", SysAdminEnabled: enabled}}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestListJobsRejectsInvalidPageEnvelope(t *testing.T) {
+	for _, tc := range []struct{ name, data string }{
+		{"legacy array", `[]`},
+		{"null data", `null`},
+		{"missing total", `{"items":[],"page":1,"page_size":15}`},
+		{"missing page", `{"items":[],"total":0,"page_size":15}`},
+		{"missing page size", `{"items":[],"total":0,"page":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := jobTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") != "1" || r.URL.Query().Get("page_size") != "15" {
+					t.Fatalf("job list did not request pagination: %s", r.URL)
+				}
+				writeJobTestResponse(t, w, json.RawMessage(tc.data))
+			})
+
+			page, err := client.ListJobs(JobListOptions{})
+			if err == nil || page.Items != nil || page.Page != 0 {
+				t.Fatalf("invalid pagination returned a page: %+v, error=%v", page, err)
+			}
+		})
 	}
 }

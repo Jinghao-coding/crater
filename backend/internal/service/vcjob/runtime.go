@@ -5,18 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"time"
+	"strings"
 
 	"gorm.io/datatypes"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/klog/v2"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	batch "volcano.sh/apis/pkg/apis/batch/v1alpha1"
 
 	"github.com/raids-lab/crater/dao/model"
+	"github.com/raids-lab/crater/internal/reclaim"
+	"github.com/raids-lab/crater/internal/util"
 	"github.com/raids-lab/crater/pkg/config"
 	"github.com/raids-lab/crater/pkg/crclient"
 	"github.com/raids-lab/crater/pkg/utils"
@@ -40,15 +41,59 @@ const (
 	annotationKeyTaskName     = "crater.raids.io/task-name"
 	annotationKeyTaskTemplate = "crater.raids.io/task-template"
 	annotationKeyAlertEnabled = "crater.raids.io/alert-enabled"
-	annotationKeyUserID       = "crater.raids.io/user-id"
+	AnnotationKeyUserID       = "crater.raids.io/user-id"
 	annotationKeyForwards     = "crater.raids.io/forwards"
 	// AnnotationKeyMountedDatasetIDs stores mounted dataset IDs as JSON array on job annotations.
 	AnnotationKeyMountedDatasetIDs = "crater.raids.io/mounted-dataset-ids"
+	// AnnotationKeyClientInfo stores display-only client metadata inferred from User-Agent.
+	AnnotationKeyClientInfo = "crater.raids.io/client-info"
 
 	jobTypeJupyter = "jupyter"
 	jobTypeWebIDE  = "webide"
 	jupyterPort    = 8888
 )
+
+// ApplyClientInfoAnnotations records the UA-derived metadata on the Volcano Job.
+func ApplyClientInfoAnnotations(annotations map[string]string, info util.ClientInfo) {
+	if annotations == nil {
+		return
+	}
+	data, err := json.Marshal(util.NormalizeClientInfo(info))
+	if err != nil {
+		return
+	}
+	annotations[AnnotationKeyClientInfo] = string(data)
+}
+
+// ResolveClientInfo reads and validates the client metadata annotation.
+func ResolveClientInfo(annotations map[string]string) datatypes.JSON {
+	raw := strings.TrimSpace(annotations[AnnotationKeyClientInfo])
+	if raw == "" {
+		return nil
+	}
+	var info util.ClientInfo
+	if err := json.Unmarshal([]byte(raw), &info); err != nil {
+		return nil
+	}
+	data, err := json.Marshal(util.NormalizeClientInfo(info))
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+// ApplyClientInfoToRecord copies the job's client metadata onto a database
+// record. It is used by both the create and update reconciliation paths.
+func ApplyClientInfoToRecord(record *model.Job, job *batch.Job) {
+	if record == nil {
+		return
+	}
+	if job == nil {
+		record.ClientInfo = nil
+		return
+	}
+	record.ClientInfo = ResolveClientInfo(job.Annotations)
+}
 
 func CalculateJobResources(job *batch.Job) v1.ResourceList {
 	return utils.CalculateReplicatedResources(
@@ -60,68 +105,6 @@ func CalculateJobResources(job *batch.Job) v1.ResourceList {
 			return task.Replicas
 		},
 	)
-}
-
-func GenerateJobRecord(
-	job *batch.Job,
-	userID uint,
-	accountID uint,
-	status batch.JobPhase,
-) (*model.Job, error) {
-	alertEnabled, err := strconv.ParseBool(job.Annotations[annotationKeyAlertEnabled])
-	if err != nil {
-		alertEnabled = true
-	}
-	creationTimestamp := job.CreationTimestamp.Time
-	if creationTimestamp.IsZero() {
-		creationTimestamp = time.Now()
-	}
-	scheduleType := model.ScheduleTypeNormal
-	if scheduleTypeInt, err := strconv.ParseInt(
-		job.Annotations[AnnotationKeyScheduleType], 10, 64,
-	); err == nil {
-		scheduleType = model.ScheduleType(scheduleTypeInt)
-	}
-	var waitingToleranceSeconds *int64
-	if waitingToleranceSecondsInt, err := strconv.ParseInt(
-		job.Annotations[AnnotationKeyWaitingToleranceSeconds], 10, 64,
-	); err == nil {
-		waitingToleranceSeconds = ptr.To(waitingToleranceSecondsInt)
-	}
-	ret := &model.Job{
-		Name:                    job.Annotations[annotationKeyTaskName],
-		JobName:                 job.Name,
-		UserID:                  userID,
-		AccountID:               accountID,
-		JobType:                 model.JobType(job.Labels[crclient.LabelKeyTaskType]),
-		ScheduleType:            ptr.To(scheduleType),
-		WaitingToleranceSeconds: waitingToleranceSeconds,
-		Status:                  status,
-		Queue:                   job.Spec.Queue,
-		CreationTimestamp:       creationTimestamp,
-		Resources:               datatypes.NewJSONType(CalculateJobResources(job)),
-		Attributes:              datatypes.NewJSONType(job),
-		Template:                job.Annotations[annotationKeyTaskTemplate],
-		AlertEnabled:            alertEnabled,
-	}
-	return ret, nil
-}
-
-func RestoreJobFromRecord(record *model.Job) (*batch.Job, error) {
-	if record == nil || record.Attributes.Data() == nil {
-		return nil, fmt.Errorf("job record has no stored template")
-	}
-
-	job := record.Attributes.Data().DeepCopy()
-	job.Status = batch.JobStatus{}
-	job.UID = ""
-	job.ResourceVersion = ""
-	job.Generation = 0
-	job.CreationTimestamp = metav1.Time{}
-	job.ManagedFields = nil
-	job.DeletionTimestamp = nil
-	job.DeletionGracePeriodSeconds = nil
-	return job, nil
 }
 
 func CreateForwardIngresses(
@@ -163,7 +146,14 @@ func ActivateJob(
 	serviceManager crclient.ServiceManagerInterface,
 	job *batch.Job,
 ) error {
-	if err := cli.Create(ctx, job); err != nil {
+	use, err := reclaim.BeginVolcanoJob(ctx, job)
+	if err != nil {
+		return err
+	}
+	use.BindSubmission(job)
+	err = cli.Create(ctx, job)
+	use.CompleteSubmission(err)
+	if err != nil {
 		return err
 	}
 
@@ -193,7 +183,7 @@ func ensureJobAccessResources(
 	jobType := job.Labels[crclient.LabelKeyTaskType]
 	username := job.Labels[crclient.LabelKeyTaskUser]
 	baseURL := job.Labels[crclient.LabelKeyBaseURL]
-	userID, err := strconv.ParseUint(job.Annotations[annotationKeyUserID], 10, 64)
+	userID, err := strconv.ParseUint(job.Annotations[AnnotationKeyUserID], 10, 64)
 	if err != nil {
 		return fmt.Errorf("invalid user id annotation: %w", err)
 	}

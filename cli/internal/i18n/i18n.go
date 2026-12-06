@@ -19,6 +19,7 @@ var currentLang Language = En
 
 var translations = mergeCatalogs(
 	catalogRoot,
+	catalogVersion,
 	catalogAuth,
 	catalogConfig,
 	catalogCompletion,
@@ -30,6 +31,7 @@ var translations = mergeCatalogs(
 	catalogOrder,
 	catalogErrors,
 	catalogJob,
+	catalogJobExec,
 )
 
 func mergeCatalogs(catalogs ...map[Language]map[string]string) map[Language]map[string]string {

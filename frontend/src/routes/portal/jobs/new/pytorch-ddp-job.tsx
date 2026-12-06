@@ -19,8 +19,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useRouter } from '@tanstack/react-router'
 import { t } from 'i18next'
 import { useAtomValue } from 'jotai'
-import { HammerIcon, LayoutGridIcon, PickaxeIcon } from 'lucide-react'
-import { CirclePlusIcon, XIcon } from 'lucide-react'
+import { CirclePlusIcon, HammerIcon, LayoutGridIcon, PickaxeIcon, XIcon } from 'lucide-react'
 import { useState } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
 import { toast } from 'sonner'
@@ -40,6 +39,14 @@ import {
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 
+import { AgentActionButton } from '@/components/agent/agent-action-button'
+import { agentFormCapabilities } from '@/components/agent/form-capabilities'
+import { jobFormGuidance, jobTensorboardLogDirField } from '@/components/agent/job-form-guidance'
+import {
+  defineAgentFormFields,
+  useAgentFormCapability,
+} from '@/components/agent/use-agent-form-capability'
+import { useAgentJobSubmission } from '@/components/agent/use-agent-job-submission'
 import { VolumeMountsCard } from '@/components/form/data-mount-form-field'
 import { EnvFormCard } from '@/components/form/env-form-field'
 import FormExportButton from '@/components/form/form-export-button'
@@ -49,6 +56,7 @@ import { ImageFormField } from '@/components/form/image-form-field'
 import { OtherOptionsFormCard } from '@/components/form/other-options-form-field'
 import { ResourceFormFields } from '@/components/form/resource-form-field'
 import { TemplateInfo } from '@/components/form/template-info'
+import { TensorboardLogDirFormField } from '@/components/form/tensorboard-log-dir-form-field'
 import { MetadataFormPytorch } from '@/components/form/types'
 import { CreateBillingBlockDialog } from '@/components/job/create-billing-block-dialog'
 import { JobSubmitButton } from '@/components/job/job-submit-button'
@@ -77,6 +85,7 @@ import {
   volumeMountsSchema,
 } from '@/utils/form'
 import { atomUserInfo } from '@/utils/store'
+import { getDefaultTensorboardLogDir, withTensorboardLogDirEnv } from '@/utils/tensorboard'
 import { showErrorToast } from '@/utils/toast'
 
 export const Route = createFileRoute('/portal/jobs/new/pytorch-ddp-job')({
@@ -164,16 +173,181 @@ su - \${NB_USER} -c 'your_command_2'
 
 const formSchema = z.object({
   jobName: jobNameSchema,
+  sysAdminEnabled: z.boolean().default(false),
   ps: taskSchema,
   worker: taskSchema,
+  tensorboardLogDir: z
+    .string()
+    .refine((value) => value === '' || value.startsWith('/'), t('tensorboard.jobForm.absolutePath'))
+    .optional(),
   envs: envsSchema,
   volumeMounts: volumeMountsSchema,
-  alertEnabled: z.boolean().default(true),
+  alertEnabled: z.boolean().default(false),
   nodeSelector: nodeSelectorSchema,
   forwards: forwardsSchema,
 })
 
 type FormSchema = z.infer<typeof formSchema>
+
+const agentFields = defineAgentFormFields<FormSchema>()([
+  {
+    path: 'jobName',
+    label: 'craterAgent.formFields.jobName',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'ps.replicas',
+    ...jobFormGuidance.replicas,
+    label: 'craterAgent.formFields.masterReplicas',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'ps.image.imageLink',
+    ...jobFormGuidance.image,
+    label: 'craterAgent.formFields.masterImage',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'ps.resource.cpu',
+    ...jobFormGuidance.cpu,
+    label: 'craterAgent.formFields.masterCpu',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'ps.resource.memory',
+    ...jobFormGuidance.memory,
+    label: 'craterAgent.formFields.masterMemory',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'ps.resource.gpu.count',
+    ...jobFormGuidance.gpuCount,
+    label: 'craterAgent.formFields.acceleratorCount',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'ps.resource.gpu.model',
+    ...jobFormGuidance.gpuModel,
+    label: 'craterAgent.formFields.acceleratorModel',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'ps.command',
+    ...jobFormGuidance.parallelCommand,
+    label: 'craterAgent.formFields.masterCommand',
+    valueType: 'script',
+  },
+  {
+    path: 'ps.workingDir',
+    ...jobFormGuidance.workingDir,
+    label: 'craterAgent.formFields.workingDirectory',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'worker.replicas',
+    ...jobFormGuidance.replicas,
+    label: 'craterAgent.formFields.workerReplicas',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'worker.image.imageLink',
+    ...jobFormGuidance.image,
+    label: 'craterAgent.formFields.workerImage',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'worker.resource.cpu',
+    ...jobFormGuidance.cpu,
+    label: 'craterAgent.formFields.workerCpu',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'worker.resource.memory',
+    ...jobFormGuidance.memory,
+    label: 'craterAgent.formFields.workerMemory',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'worker.resource.gpu.count',
+    ...jobFormGuidance.gpuCount,
+    label: 'craterAgent.formFields.workerAcceleratorCount',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'worker.resource.gpu.model',
+    ...jobFormGuidance.gpuModel,
+    label: 'craterAgent.formFields.workerAcceleratorModel',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'worker.command',
+    ...jobFormGuidance.parallelCommand,
+    label: 'craterAgent.formFields.workerCommand',
+    valueType: 'script',
+  },
+  {
+    path: 'worker.workingDir',
+    ...jobFormGuidance.workingDir,
+    label: 'craterAgent.formFields.workingDirectory',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'volumeMounts',
+    ...jobFormGuidance.mounts,
+    label: 'craterAgent.formFields.volumeMounts',
+    valueType: 'volume-mount-array',
+    includeCurrentValue: true,
+  },
+  { path: 'forwards', label: 'craterAgent.formFields.portForwarding', valueType: 'forward-array' },
+  {
+    path: 'alertEnabled',
+    label: 'craterAgent.formFields.alerts',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.enable',
+    label: 'craterAgent.formFields.restrictNodes',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.mode',
+    label: 'craterAgent.formFields.nodeMode',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.nodes',
+    ...jobFormGuidance.nodes,
+    label: 'craterAgent.formFields.nodes',
+    valueType: 'string-array',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'envs',
+    ...jobFormGuidance.environment,
+    label: 'craterAgent.formFields.environmentVariables',
+    valueType: 'env-array',
+    description: 'Adds or updates ordinary variables by name; existing variables are preserved.',
+  },
+  jobTensorboardLogDirField,
+])
 
 const dataProcessor = (data: FormSchema) => {
   // 处理镜像字段兼容性
@@ -225,10 +399,21 @@ function RouteComponent() {
   const { billingBlockDialogOpen, setBillingBlockDialogOpen, handleJobCreateError } =
     useJobCreateBillingBlockDialog()
 
-  const { mutate: createTask, isPending } = useMutation({
-    mutationFn: (values: FormSchema) =>
-      apiPytorchCreate({
+  const { captureJobSubmissionScope, attachCreatedJob } = useAgentJobSubmission()
+  const {
+    mutate: createTask,
+    isPending,
+    status,
+    error,
+  } = useMutation({
+    onMutate: captureJobSubmissionScope,
+    mutationFn: (values: FormSchema) => {
+      const defaultLogDir = getDefaultTensorboardLogDir(`/home/${user?.name ?? ''}`)
+      const tensorboardLogDir = values.tensorboardLogDir?.trim() || defaultLogDir
+
+      return apiPytorchCreate({
         name: values.jobName,
+        sysAdminEnabled: values.sysAdminEnabled,
         tasks: [
           {
             name: values.ps.taskName,
@@ -250,13 +435,15 @@ function RouteComponent() {
           },
         ],
         volumeMounts: values.volumeMounts,
-        envs: values.envs,
+        envs: withTensorboardLogDirEnv(values.envs, tensorboardLogDir),
         alertEnabled: values.alertEnabled,
         selectors: buildNodeSelectors(values.nodeSelector),
         template: exportToJsonString(MetadataFormPytorch, values),
         forwards: values.forwards,
-      }),
-    onSuccess: async (_, { jobName: taskname }) => {
+      })
+    },
+    onSuccess: async (response, { jobName: taskname }, submissionScope) => {
+      attachCreatedJob(response, submissionScope)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['job'] }),
         queryClient.invalidateQueries({ queryKey: ['aitask', 'stats'] }),
@@ -277,6 +464,7 @@ function RouteComponent() {
     resolver: zodResolver(formSchema),
     defaultValues: {
       jobName: '',
+      sysAdminEnabled: false,
       ps: {
         taskName: 'master',
         replicas: 1,
@@ -304,8 +492,9 @@ function RouteComponent() {
           mountPath: `/home/${user?.name}`,
         },
       ],
+      tensorboardLogDir: '',
       envs: [],
-      alertEnabled: true,
+      alertEnabled: false,
       nodeSelector: {
         enable: false,
         mode: NodeSelectorMode.Include,
@@ -331,6 +520,13 @@ function RouteComponent() {
   } = useFieldArray<FormSchema>({
     name: 'worker.ports',
     control: form.control,
+  })
+
+  useAgentFormCapability({
+    capability: agentFormCapabilities.pytorchJob,
+    fields: agentFields,
+    form,
+    submission: { status, error },
   })
 
   // 2. Define a submit handler.
@@ -381,6 +577,15 @@ function RouteComponent() {
             tipContent={`版本 ${MetadataFormPytorch.version}`}
           >
             <div className="items-centor flex w-full flex-wrap justify-start gap-2 sm:w-fit sm:flex-nowrap sm:justify-end sm:gap-3">
+              <AgentActionButton
+                context={{
+                  action: 'assist-form',
+                  title: 'PyTorch DDP 作业辅助填写',
+                  prompt: '说明分布式训练规模、镜像和启动命令，Agent 将生成可确认的表单修改建议。',
+                  route: agentFormCapabilities.pytorchJob.route,
+                  capabilityId: agentFormCapabilities.pytorchJob.id,
+                }}
+              />
               <FormImportButton
                 metadata={MetadataFormPytorch}
                 form={form}
@@ -426,6 +631,24 @@ function RouteComponent() {
                       <FormMessage />
                     </FormItem>
                   )}
+                />
+                <FormField
+                  control={form.control}
+                  name="tensorboardLogDir"
+                  render={({ field }) => {
+                    const defaultPath = getDefaultTensorboardLogDir(
+                      `/home/${user?.name ?? '<user>'}`,
+                      '<unique-job-name>'
+                    )
+
+                    return (
+                      <TensorboardLogDirFormField
+                        defaultPath={defaultPath}
+                        descriptionKey="tensorboard.ddpJob.logDirDescription"
+                        inputProps={{ ...field, value: field.value ?? '' }}
+                      />
+                    )
+                  }}
                 />
               </CardContent>
             </Card>
@@ -481,8 +704,7 @@ function RouteComponent() {
                         <Textarea {...field} className="h-24 font-mono" />
                       </FormControl>
                       <FormDescription>
-                        如果设置，将覆盖镜像的启动命令，可通过 <span className="font-mono">;</span>{' '}
-                        拆分多行命令
+                        {t(jobFormGuidance.parallelCommand.usageGuide)}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -497,10 +719,7 @@ function RouteComponent() {
                       <FormControl>
                         <Input {...field} className="font-mono" />
                       </FormControl>
-                      <FormDescription>
-                        用户文件夹位于 <span className="font-mono">/home/{user?.name}</span>
-                        ，重启后数据不会丢失
-                      </FormDescription>
+                      <FormDescription>{t(jobFormGuidance.workingDir.usageGuide)}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -616,8 +835,7 @@ function RouteComponent() {
                         <Textarea {...field} className="h-24 font-mono" />
                       </FormControl>
                       <FormDescription>
-                        如果设置，将覆盖镜像的启动命令，可通过 <span className="font-mono">;</span>{' '}
-                        拆分多行命令
+                        {t(jobFormGuidance.parallelCommand.usageGuide)}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -632,10 +850,7 @@ function RouteComponent() {
                       <FormControl>
                         <Input {...field} className="font-mono" />
                       </FormControl>
-                      <FormDescription>
-                        用户文件夹位于 <span className="font-mono">/home/{user?.name}</span>
-                        ，重启后数据不会丢失
-                      </FormDescription>
+                      <FormDescription>{t(jobFormGuidance.workingDir.usageGuide)}</FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -720,6 +935,7 @@ function RouteComponent() {
             <VolumeMountsCard form={form} />
             <EnvFormCard form={form} open={envOpen} setOpen={setEnvOpen} />
             <OtherOptionsFormCard
+              sysAdminEnabledPath="sysAdminEnabled"
               form={form}
               alertEnabledPath="alertEnabled"
               nodeSelectorEnablePath="nodeSelector.enable"

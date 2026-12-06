@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 
 	"github.com/raids-lab/crater/cli/internal/api"
@@ -33,9 +34,14 @@ func loadAccessToken(st session.State, ac session.ActiveContext) (string, error)
 }
 
 func activeAPIClient() (*api.Client, error) {
+	client, _, err := activeAPIClientWithContext()
+	return client, err
+}
+
+func activeAPIClientWithContext() (*api.Client, session.ActiveContext, error) {
 	st, err := session.LoadState()
 	if err != nil {
-		return nil, &clierror.Error{
+		return nil, session.ActiveContext{}, &clierror.Error{
 			Category: errorcodes.CategorySystem,
 			Code:     errorcodes.ErrConfigWriteFailed,
 			Message:  i18n.T("err_config_write", err.Error()),
@@ -43,7 +49,7 @@ func activeAPIClient() (*api.Client, error) {
 	}
 	active := st.ActiveContext
 	if active.PlatformURL == "" {
-		return nil, &clierror.Error{
+		return nil, active, &clierror.Error{
 			Category: errorcodes.CategoryUsage,
 			Code:     errorcodes.ErrNotFound,
 			Message:  i18n.T("err_no_active"),
@@ -51,7 +57,19 @@ func activeAPIClient() (*api.Client, error) {
 	}
 	token, err := loadAccessToken(st, active)
 	if err != nil {
-		return nil, err
+		return nil, active, err
 	}
-	return api.NewClient(active.PlatformURL).SetToken(token), nil
+	info, _ := session.AuthInfoFor(st, active)
+	tokens := api.Tokens{AccessToken: token, RefreshToken: info.RefreshToken}
+	check := func(current api.Tokens) error {
+		return session.CheckTokens(active, current.AccessToken, current.RefreshToken)
+	}
+	save := func(previous, next api.Tokens, requireActive bool) error {
+		return session.ReplaceTokens(active, previous.AccessToken, previous.RefreshToken, next.AccessToken, next.RefreshToken, requireActive)
+	}
+	client, err := api.NewSessionClient(context.Background(), active.PlatformURL, tokens, check, save)
+	if err != nil {
+		return nil, active, cliErrFromAPI(err)
+	}
+	return client, active, nil
 }

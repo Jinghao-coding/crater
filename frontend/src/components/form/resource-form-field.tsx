@@ -36,6 +36,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/co
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 
+import { jobFormGuidance } from '@/components/agent/job-form-guidance'
 import TipBadge from '@/components/badge/tip-badge'
 import { BillingPricePreview } from '@/components/custom/billing-price-preview'
 import Combobox, { ComboboxItem } from '@/components/form/combobox'
@@ -49,9 +50,7 @@ import {
   apiResourceNetworks,
   apiResourceVGPUList,
 } from '@/services/api/resource'
-import { ScheduleType } from '@/services/api/vcjob'
 
-import { getBillingMultiplierForScheduleType } from '@/utils/billing'
 import { configGrafanaOverviewAtom } from '@/utils/store/config'
 
 import { Card, CardContent, CardHeader } from '../ui/card'
@@ -72,7 +71,6 @@ interface ResourceFormFieldsProps<T extends FieldValues> {
     vgpuEnabled: FieldPath<T>
     vgpuModels: FieldPath<T>
   }
-  scheduleTypePath?: FieldPath<T>
 }
 
 export function ResourceFormFields<T extends FieldValues>({
@@ -83,7 +81,6 @@ export function ResourceFormFields<T extends FieldValues>({
   gpuModelPath,
   rdmaPath,
   vgpuPath,
-  scheduleTypePath,
 }: ResourceFormFieldsProps<T>) {
   const { t } = useTranslation()
   const gpuCount = form.watch(gpuCountPath)
@@ -96,7 +93,6 @@ export function ResourceFormFields<T extends FieldValues>({
   const vgpuModels = (vgpuPath ? form.watch(vgpuPath.vgpuModels) : undefined) as
     | Array<{ label?: string; value?: number }>
     | undefined
-  const scheduleType = scheduleTypePath ? form.watch(scheduleTypePath) : undefined
   const grafanaOverview = useAtomValue(configGrafanaOverviewAtom)
   const registerNonNegativeIntegerInput = (path: FieldPath<T>) => {
     const registration = form.register(path, { valueAsNumber: true })
@@ -167,21 +163,10 @@ export function ResourceFormFields<T extends FieldValues>({
     }
     return [
       {
-        multiplier: getBillingMultiplierForScheduleType(scheduleType as ScheduleType | undefined),
         resourceList,
       },
     ]
-  }, [
-    cpu,
-    memory,
-    gpuCount,
-    gpuModel,
-    rdmaEnabled,
-    rdmaLabel,
-    scheduleType,
-    vgpuEnabled,
-    vgpuModels,
-  ])
+  }, [cpu, memory, gpuCount, gpuModel, rdmaEnabled, rdmaLabel, vgpuEnabled, vgpuModels])
 
   return (
     <>
@@ -235,6 +220,7 @@ export function ResourceFormFields<T extends FieldValues>({
           )}
         />
       </div>
+      + <p className="text-muted-foreground text-xs">{t(jobFormGuidance.cpu.usageGuide)}</p>
       <FormField
         control={form.control}
         name={gpuModelPath}

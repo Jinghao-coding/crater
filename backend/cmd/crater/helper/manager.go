@@ -6,6 +6,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/dynamic"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -16,10 +17,12 @@ import (
 	scheduling "volcano.sh/apis/pkg/apis/scheduling/v1beta1"
 
 	"github.com/raids-lab/crater/internal/handler"
+	"github.com/raids-lab/crater/internal/reclaim"
 	"github.com/raids-lab/crater/pkg/aitaskctl"
 	aisystemv1alpha1 "github.com/raids-lab/crater/pkg/apis/aijob/v1alpha1"
 	recommenddljob "github.com/raids-lab/crater/pkg/apis/recommenddljob/v1"
 	"github.com/raids-lab/crater/pkg/config"
+	"github.com/raids-lab/crater/pkg/extender"
 	"github.com/raids-lab/crater/pkg/imageregistry"
 	"github.com/raids-lab/crater/pkg/indexer"
 	"github.com/raids-lab/crater/pkg/packer"
@@ -73,6 +76,17 @@ func (ms *ManagerSetup) SetupCustomCRDAddon(
 	registerConfig *handler.RegisterConfig,
 	stopCh context.Context,
 ) error {
+	reclaim.Configure(ms.backendConfig)
+	dynamicClient, err := dynamic.NewForConfig(ms.kubeConfig)
+	if err != nil {
+		return fmt.Errorf("create data reclaim client: %w", err)
+	}
+	registerConfig.DataReclaim = reclaim.NewService(registerConfig.KubeClient, dynamicClient)
+	if reclaim.Enabled() {
+		if err := mgr.Add(registerConfig.DataReclaim); err != nil {
+			return fmt.Errorf("register data reclaim worker: %w", err)
+		}
+	}
 	// Setup AIJob
 	if err := ms.setupEMIASJob(mgr, registerConfig, stopCh); err != nil {
 		return err
@@ -195,16 +209,29 @@ func (ms *ManagerSetup) setupVolcano(mgr manager.Manager, registerConfig *handle
 		mgr.GetScheme(),
 		registerConfig.PrometheusClient,
 		registerConfig.KubeClient,
-		registerConfig.PrequeueWatcher,
 		registerConfig.BillingService,
 	)
-	err := vcjobReconciler.SetupWithManager(mgr)
-	if err != nil {
+	if err := vcjobReconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to set up vcjob controller: %w", err)
 	}
-	if registerConfig.PrequeueWatcher != nil {
-		if err := mgr.Add(registerConfig.PrequeueWatcher); err != nil {
-			return fmt.Errorf("unable to add prequeue watcher: %w", err)
+
+	queueWarnings := extender.NewQueueWarnings(registerConfig.KubeClient, ms.backendConfig.Namespaces.Job)
+	if err := mgr.Add(queueWarnings); err != nil {
+		return fmt.Errorf("unable to add queue warnings informer: %w", err)
+	}
+	registerConfig.QueueWarnings = queueWarnings
+
+	// No port means the endpoint stays off: answering volcano requires a matching configmap change.
+	if ms.backendConfig.SchedulerExtenderPort != "" {
+		extenderServer := extender.New(
+			mgr.GetClient(),
+			mgr.GetEventRecorderFor(extender.EventSource),
+			registerConfig.QueueQuotaService,
+			registerConfig.ConfigService,
+			ms.backendConfig.SchedulerExtenderPort,
+		)
+		if err := mgr.Add(extenderServer); err != nil {
+			return fmt.Errorf("unable to add volcano extender endpoint: %w", err)
 		}
 	}
 	return nil

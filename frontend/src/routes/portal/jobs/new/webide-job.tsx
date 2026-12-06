@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { t } from 'i18next'
 import { useAtomValue } from 'jotai'
@@ -36,6 +36,14 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 
+import { AgentActionButton } from '@/components/agent/agent-action-button'
+import { agentFormCapabilities } from '@/components/agent/form-capabilities'
+import { jobFormGuidance, jobTensorboardLogDirField } from '@/components/agent/job-form-guidance'
+import {
+  defineAgentFormFields,
+  useAgentFormCapability,
+} from '@/components/agent/use-agent-form-capability'
+import { useAgentJobSubmission } from '@/components/agent/use-agent-job-submission'
 import { VolumeMountsCard } from '@/components/form/data-mount-form-field'
 import { EnvFormCard } from '@/components/form/env-form-field'
 import FormExportButton from '@/components/form/form-export-button'
@@ -45,8 +53,8 @@ import { ForwardFormCard } from '@/components/form/forward-form-field'
 import { ImageFormField } from '@/components/form/image-form-field'
 import { OtherOptionsFormCard } from '@/components/form/other-options-form-field'
 import { ResourceFormFields } from '@/components/form/resource-form-field'
-import { ScheduleTypeFormField } from '@/components/form/schedule-type-form-field'
 import { TemplateInfo } from '@/components/form/template-info'
+import { TensorboardLogDirFormField } from '@/components/form/tensorboard-log-dir-form-field'
 import { MetadataFormWebIDE } from '@/components/form/types'
 import { CreateBillingBlockDialog } from '@/components/job/create-billing-block-dialog'
 import { JobSubmitButton } from '@/components/job/job-submit-button'
@@ -54,8 +62,7 @@ import { PublishConfigForm, publishValidateSearch } from '@/components/job/publi
 import CardTitle from '@/components/label/card-title'
 import PageTitle from '@/components/layout/page-title'
 
-import { apiContextPrequeueStatus } from '@/services/api/context'
-import { ScheduleType, apiWebIDECreate } from '@/services/api/vcjob'
+import { apiWebIDECreate } from '@/services/api/vcjob'
 
 import { useJobCreateBillingBlockDialog } from '@/hooks/use-job-create-billing-block'
 
@@ -74,6 +81,7 @@ import {
   volumeMountsSchema,
 } from '@/utils/form'
 import { atomUserInfo } from '@/utils/store'
+import { getDefaultTensorboardLogDir, withTensorboardLogDirEnv } from '@/utils/tensorboard'
 import { showErrorToast } from '@/utils/toast'
 
 export const Route = createFileRoute('/portal/jobs/new/webide-job')({
@@ -100,21 +108,119 @@ const JupyterMarkdown = `Jupyter 为用户提供交互式的 Web 实验环境，
 
 const formSchema = z.object({
   jobName: jobNameSchema,
+  sysAdminEnabled: z.boolean().default(false),
   task: taskSchema,
+  tensorboardLogDir: z
+    .string()
+    .refine((value) => value === '' || value.startsWith('/'), t('tensorboard.jobForm.absolutePath'))
+    .optional(),
   envs: envsSchema,
   volumeMounts: volumeMountsSchema,
   nodeSelector: nodeSelectorSchema,
-  alertEnabled: z.boolean().default(true),
+  alertEnabled: z.boolean().default(false),
   forwards: forwardsSchema,
-  scheduleType: z.nativeEnum(ScheduleType).default(ScheduleType.Normal),
 })
 
 type FormSchema = z.infer<typeof formSchema>
 
+const agentFields = defineAgentFormFields<FormSchema>()([
+  {
+    path: 'jobName',
+    label: 'craterAgent.formFields.jobName',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.image.imageLink',
+    ...jobFormGuidance.image,
+    label: 'craterAgent.formFields.image',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.cpu',
+    ...jobFormGuidance.cpu,
+    label: 'craterAgent.formFields.cpu',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.memory',
+    ...jobFormGuidance.memory,
+    label: 'craterAgent.formFields.memory',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.gpu.count',
+    ...jobFormGuidance.gpuCount,
+    label: 'craterAgent.formFields.acceleratorCount',
+    valueType: 'number',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.gpu.model',
+    ...jobFormGuidance.gpuModel,
+    label: 'craterAgent.formFields.acceleratorModel',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.network.enabled',
+    label: 'craterAgent.formFields.enableRDMA',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'task.resource.network.model',
+    label: 'craterAgent.formFields.rdmaModel',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'volumeMounts',
+    ...jobFormGuidance.mounts,
+    label: 'craterAgent.formFields.volumeMounts',
+    valueType: 'volume-mount-array',
+    includeCurrentValue: true,
+  },
+  { path: 'forwards', label: 'craterAgent.formFields.portForwarding', valueType: 'forward-array' },
+  {
+    path: 'alertEnabled',
+    label: 'craterAgent.formFields.alerts',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.enable',
+    label: 'craterAgent.formFields.restrictNodes',
+    valueType: 'boolean',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.mode',
+    label: 'craterAgent.formFields.nodeMode',
+    valueType: 'string',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'nodeSelector.nodes',
+    ...jobFormGuidance.nodes,
+    label: 'craterAgent.formFields.nodes',
+    valueType: 'string-array',
+    includeCurrentValue: true,
+  },
+  {
+    path: 'envs',
+    ...jobFormGuidance.environment,
+    label: 'craterAgent.formFields.environmentVariables',
+    valueType: 'env-array',
+    description: 'Adds or updates ordinary variables by name; existing variables are preserved.',
+  },
+  jobTensorboardLogDirField,
+])
+
 const dataProcessor = (data: FormSchema) => {
-  if (data.scheduleType === undefined) {
-    data.scheduleType = ScheduleType.Normal
-  }
   return data
 }
 
@@ -125,30 +231,36 @@ function RouteComponent() {
   const queryClient = useQueryClient()
   const user = useAtomValue(atomUserInfo)
   const navigate = Route.useNavigate()
-  const { data: prequeueStatusData } = useQuery({
-    queryKey: ['context', 'prequeue'],
-    queryFn: () => apiContextPrequeueStatus().then((res) => res.data),
-  })
-  const isBackfillEnabled = prequeueStatusData?.backfillEnabled ?? false
   const { billingBlockDialogOpen, setBillingBlockDialogOpen, handleJobCreateError } =
     useJobCreateBillingBlockDialog()
 
-  const { mutate: createTask, isPending } = useMutation({
+  const { captureJobSubmissionScope, attachCreatedJob } = useAgentJobSubmission()
+  const {
+    mutate: createTask,
+    isPending,
+    status,
+    error,
+  } = useMutation({
+    onMutate: captureJobSubmissionScope,
     mutationFn: (values: FormSchema) => {
+      const defaultLogDir = getDefaultTensorboardLogDir(`/home/${user?.name ?? ''}/workspace`)
+      const tensorboardLogDir = values.tensorboardLogDir?.trim() || defaultLogDir
+
       return apiWebIDECreate({
         name: values.jobName,
+        sysAdminEnabled: values.sysAdminEnabled,
         resource: convertToResourceList(values.task.resource),
         image: values.task.image,
         volumeMounts: values.volumeMounts,
-        envs: values.envs,
+        envs: withTensorboardLogDirEnv(values.envs, tensorboardLogDir),
         alertEnabled: values.alertEnabled,
         selectors: buildNodeSelectors(values.nodeSelector),
         template: exportToJsonString(MetadataFormWebIDE, values),
         forwards: values.forwards,
-        scheduleType: isBackfillEnabled ? values.scheduleType : ScheduleType.Normal,
       })
     },
-    onSuccess: async (_, { jobName }) => {
+    onSuccess: async (response, { jobName }, submissionScope) => {
+      attachCreatedJob(response, submissionScope)
       await new Promise((resolve) => setTimeout(resolve, 500)).then(() =>
         queryClient.invalidateQueries({ queryKey: ['job'] })
       )
@@ -169,6 +281,7 @@ function RouteComponent() {
     resolver: zodResolver(formSchema),
     defaultValues: {
       jobName: '',
+      sysAdminEnabled: false,
       task: {
         taskName: 'webide',
         replicas: 1,
@@ -194,10 +307,10 @@ function RouteComponent() {
           mountPath: `/home/${user?.name}/.ssh`,
         },
       ],
+      tensorboardLogDir: '',
       forwards: [],
       envs: [],
-      alertEnabled: true,
-      scheduleType: ScheduleType.Normal,
+      alertEnabled: false,
       nodeSelector: {
         enable: false,
         mode: NodeSelectorMode.Include,
@@ -209,6 +322,13 @@ function RouteComponent() {
   useFieldArray<FormSchema>({
     name: 'forwards',
     control: form.control,
+  })
+
+  useAgentFormCapability({
+    capability: agentFormCapabilities.webIDEJob,
+    fields: agentFields,
+    form,
+    submission: { status, error },
   })
 
   const onSubmit = (values: FormSchema) => {
@@ -258,6 +378,15 @@ function RouteComponent() {
             tipContent={`版本 ${MetadataFormWebIDE.version}`}
           >
             <div className="items-centor flex w-full flex-wrap justify-start gap-2 sm:w-fit sm:flex-nowrap sm:justify-end sm:gap-3">
+              <AgentActionButton
+                context={{
+                  action: 'assist-form',
+                  title: 'Web IDE 作业辅助填写',
+                  prompt: '说明开发环境、镜像和资源需求，Agent 将生成可确认的表单修改建议。',
+                  route: agentFormCapabilities.webIDEJob.route,
+                  capabilityId: agentFormCapabilities.webIDEJob.id,
+                }}
+              />
               <FormImportButton
                 metadata={MetadataFormWebIDE}
                 dataProcessor={dataProcessor}
@@ -317,10 +446,25 @@ function RouteComponent() {
                     vgpuEnabled: 'task.resource.vgpu.enabled',
                     vgpuModels: 'task.resource.vgpu.models',
                   }}
-                  scheduleTypePath={isBackfillEnabled ? 'scheduleType' : undefined}
                 />
                 <ImageFormField form={form} name="task.image" />
-                {isBackfillEnabled && <ScheduleTypeFormField form={form} name="scheduleType" />}
+                <FormField
+                  control={form.control}
+                  name="tensorboardLogDir"
+                  render={({ field }) => {
+                    const defaultPath = getDefaultTensorboardLogDir(
+                      `/home/${user?.name ?? '<user>'}/workspace`,
+                      '<unique-job-name>'
+                    )
+
+                    return (
+                      <TensorboardLogDirFormField
+                        defaultPath={defaultPath}
+                        inputProps={{ ...field, value: field.value ?? '' }}
+                      />
+                    )
+                  }}
+                />
               </CardContent>
             </Card>
             <TemplateInfo
@@ -348,6 +492,7 @@ function RouteComponent() {
             <ForwardFormCard form={form} />
             <EnvFormCard form={form} open={envOpen} setOpen={setEnvOpen} />
             <OtherOptionsFormCard
+              sysAdminEnabledPath="sysAdminEnabled"
               form={form}
               alertEnabledPath="alertEnabled"
               nodeSelectorEnablePath="nodeSelector.enable"
