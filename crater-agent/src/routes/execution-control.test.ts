@@ -189,9 +189,9 @@ function assertNoTools(request: ModelRequest | undefined) {
 
 void test("account queue: three turns keep the signed personal scope for details", async (t) => {
   const questions = [
-    "当前账户有多少作业待入队、多少已入队？",
-    "只看我的呢？",
-    "列出这些作业和等待原因。",
+    "当前账户排队情况",
+    "只看我的呢",
+    "列出这些作业和等待原因",
   ];
   const history: UIMessage[] = [];
   const env = await fixture(
@@ -200,6 +200,7 @@ void test("account queue: three turns keep the signed personal scope for details
       if (step % 2 === 1) {
         const system = request.messages.find(({ role }) => role === "system");
         assert.match(JSON.stringify(system), /只看我的呢.*mine=true/);
+        assert.match(JSON.stringify(system), /仅切换概况范围.*使用 limit=0/);
         const question = request.messages.findLast(
           ({ role }) => role === "user",
         );

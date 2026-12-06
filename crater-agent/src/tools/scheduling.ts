@@ -21,7 +21,7 @@ export function createSchedulingTools(executor: ToolExecutor): ToolSet {
     }),
     get_account_queue: read("get_account_queue", {
       description:
-        "Read the signed session's active-account queue using the Portal stages: Init and Pending are waiting for admission, Inqueue is admitted, and Starting is outside the queue. Use mine=true for the signed-in user's queue, including follow-ups such as '只看我的呢'. Keep that scope for related job details and subsequent pages. The backend determines the account and user. The counts cover the selected scope. Leave limit at zero for counts only, request a positive limit for a page of job details, or supply an exact jobName. Report the displayed range when details are limited. Reasons are recent cached warnings when available. observedAt is the queue snapshot time.",
+        "Read the signed session's active-account queue using the Portal stages: Init and Pending are waiting for admission, Inqueue is admitted, and Starting is outside the queue. Use mine=true for the signed-in user's queue, including follow-ups such as '只看我的呢'. Keep that scope for related job details and subsequent pages. The backend determines the account and user. Use limit=0 for overviews, counts, or a follow-up that only narrows an overview to the user's jobs. Request job details when the user asks to list jobs, check a job, turn a page, or explain wait reasons. Report the backend's stage totals and the actual number of details shown. Reasons are recent cached warnings when available. observedAt is the queue snapshot time.",
       inputSchema: z.strictObject({
         page: pageSchema.page,
         limit: z.int().min(0).max(20).default(0),

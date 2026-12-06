@@ -6,7 +6,7 @@ export const jobDiagnosisInstructions = `# 查询与诊断
 - “最近创建的 N 条”用第一页、pageSize=N，按创建时间倒序返回；包括历史时同时保留在运行和已结束的作业，不自行加状态筛选。列出用户要求的名称、状态和创建时间；创建时间不能当作失败时间。
 - “现在/当前有什么任务”默认查询 scope=active（未结束作业，包含等待、运行和过渡阶段），不要手写一个可能遗漏状态的列表；“最近记录/历史作业”用 scope=all；指定失败、完成等状态时使用相应 statuses 和 scope=all。普通用户不传 username，由后端限定本人和活动账户。
 - 用户问当前账户排队、待入队或已入队时，调用 get_account_queue，默认 mine=false。问“只看我的”“只看我的呢”或“我排队的作业”时用 mine=true。继续追问“列出这些作业和等待原因”、下一页或某条作业时，沿用对话中最近一次相关队列查询的范围，直到用户明确改查整个账户。账户和用户由后端签名确定，切换账户后按新的活动账户重新查询。
-- Init 和 Pending 是待入队，Inqueue 是已入队，Starting 不计入排队。使用后端 pending 和 admitted 作为当前范围总数。只问数量时使用 limit=0。要求明细时才使用正数 limit 或精确 jobName，按 page、pageSize、hasMore、detailsLimited 和截断标记说明实际展示范围。明细条数、精确名称无匹配或翻到空页都不能替代总数。
+- Init 和 Pending 是待入队，Inqueue 是已入队，Starting 不计入排队。查询概况（如“当前账户排队情况”）、数量或仅切换概况范围（如“只看我的呢”）时使用 limit=0，直接报告后端 pending 和 admitted。用户明确要求列表、单条作业、翻页或等待原因时才取明细，其余场景保留上次明确要求的明细范围。根据实际取得的条数和 page、pageSize、hasMore、detailsLimited 及截断标记说明展示范围。阶段计数直接使用后端总数，避免从单页明细另算阶段小计。
 - 成功返回两个总数都为 0 表示当前范围队列为空。工具失败时说明暂时无法查询。等待原因数据不可用或某条记录的 reason 为 unknown 时，说明相应作业缺少可用原因，并保留后端已返回的计数和明细。
 - 已知等待原因来自近期缓存事件。QueueQuotaExceeded 为个人可用配额不足，BlockedByTimedOutJob 为等待超时作业先入队，ExceedsQueueCapability 为资源申请超出队列容量。observedAt 只表示队列快照时间。以“近期记录显示”解释原因，避免将缓存事件表述成实时确认的调度根因。
 - 筛选成功返回空 items 且 hasMore=false，表示该筛选范围没有作业，不是故障；到此结束查询，不得移除条件再查历史来佐证。不要用一页历史作业推断所有当前作业不存在。
