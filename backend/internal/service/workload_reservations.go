@@ -14,6 +14,8 @@ import (
 	"github.com/raids-lab/crater/pkg/utils"
 )
 
+const volcanoJobKind = "Job"
+
 // WorkloadReservation records the resources held by an admitted or allocated workload.
 type WorkloadReservation struct {
 	ID, Kind, Queue            string
@@ -32,7 +34,7 @@ func trainingReservation(
 	admitted := utils.IsJobInqueue(phase, group)
 	return WorkloadReservation{
 		ID:        name,
-		Kind:      "Job",
+		Kind:      volcanoJobKind,
 		Queue:     queue,
 		UserID:    user,
 		AccountID: account,
@@ -116,7 +118,7 @@ func livePodGroupPhases(groups *scheduling.PodGroupList) map[string]scheduling.P
 	phases := make(map[string]scheduling.PodGroupPhase, len(groups.Items))
 	for i := range groups.Items {
 		for _, owner := range groups.Items[i].OwnerReferences {
-			if owner.Controller != nil && *owner.Controller && owner.UID != "" && owner.Kind == "Job" &&
+			if owner.Controller != nil && *owner.Controller && owner.UID != "" && owner.Kind == volcanoJobKind &&
 				owner.APIVersion == batch.SchemeGroupVersion.String() {
 				phases[owner.Name+"/"+string(owner.UID)] = groups.Items[i].Status.Phase
 			}

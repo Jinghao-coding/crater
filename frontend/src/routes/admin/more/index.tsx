@@ -37,6 +37,7 @@ import { IErrorResponse } from '@/services/types'
 
 import { showErrorToast } from '@/utils/toast'
 
+import { AgentExecutionSettings } from './-components/agent-execution-settings'
 import { BasicSettings } from './-components/basic-settings'
 import { BillingSettings } from './-components/billing-settings'
 import { GpuAnalysis } from './-components/gpu-analysis'
@@ -403,6 +404,7 @@ function RouteComponent() {
         <Card>
           <KthenaInferenceSettings />
         </Card>
+        <AgentExecutionSettings />
       </TabsContent>
 
       <TabsContent

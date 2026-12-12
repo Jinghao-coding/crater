@@ -2,6 +2,7 @@ package vcjob
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -54,7 +55,12 @@ func (mgr *VolcanojobMgr) admitAndActivateJob(ctx context.Context, token util.JW
 	if err := mgr.checkRequestedResourceLimit(ctx, token, job); err != nil {
 		return err
 	}
-	return mgr.activateJob(ctx, job)
+	attempt, _ := ctx.Value(agentJobAttemptKey).(*agentJobAttempt)
+	err := mgr.activateJob(ctx, job)
+	if attempt != nil {
+		attempt.completeActivation(ctx, mgr.client, job, err)
+	}
+	return err
 }
 
 func (mgr *VolcanojobMgr) activateJob(ctx context.Context, job *batch.Job) error {
@@ -97,6 +103,7 @@ func (mgr *VolcanojobMgr) checkRequestedResourceLimit(
 		return err
 	}
 	if check.Enabled && check.Exceeded {
+		recordAgentJobError(ctx, "quota_exceeded")
 		return bizerr.BadRequest.ParameterError.New(
 			"requested resources exceed user queue quota: " +
 				formatExceededResourceLimitDetails(check.Details),
@@ -121,6 +128,10 @@ func formatExceededResourceLimitDetails(details []service.ResourceLimitDetail) s
 
 // handleJobSubmissionError preserves business codes and classifies other submission errors.
 func handleJobSubmissionError(c *gin.Context, err error) {
+	var billingErr *service.BillingPrecheckError
+	if errors.As(err, &billingErr) {
+		recordAgentJobError(c, "billing_blocked")
+	}
 	if _, ok := bizerr.FromError(err); ok {
 		resputil.HandleError(c, err)
 		return

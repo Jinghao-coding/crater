@@ -21,6 +21,10 @@ type PrometheusInterface interface {
 	// QueryNodeGPUUtil queries the GPU utilization of a node in namespace
 	QueryNodeGPUUtilInNS(namespace string) []NodeGPUUtil
 
+	QueryGPUReadings(ctx context.Context, nodes []string, device string, since time.Duration, at time.Time) ([]GPUReading, error)
+
+	QueryNodeNetworkTrends(ctx context.Context, addresses []string, from, to time.Time) (*MetricTrend, error)
+
 	// QueryNodeGPUPodMapping queries the GPU-Pod mapping for a specific node
 	// Returns a map where key is GPU ID and value is NodeGPUUtil containing pod info
 	QueryNodeGPUPodMapping(nodeName string) map[string]NodeGPUUtil
@@ -62,6 +66,8 @@ type PrometheusInterface interface {
 
 	// QueryPodProfileByUID resolves a historical Pod using its UID and recorded lifetime.
 	QueryPodProfileByUID(ctx context.Context, namespace, podUID string, from, to time.Time) (string, *ProfileData, error)
+
+	QueryJobMetricTrends(ctx context.Context, namespace string, podNames, metrics []string, from, to time.Time) (*MetricTrend, error)
 
 	GetPodOwner(podName string) string
 

@@ -25,18 +25,27 @@ type billingTimeline struct {
 	freeMinutes  int
 }
 
+func loadUnitPrices(ctx context.Context, db *query.Query) (map[string]int64, error) {
+	price := db.Resource
+	rows, err := price.WithContext(ctx).Where(price.DeletedAt.IsNull()).Find()
+	if err != nil {
+		return nil, err
+	}
+	prices := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		prices[row.ResourceName] = row.UnitPrice
+	}
+	return prices, nil
+}
+
 func loadBillingTimeline(ctx context.Context, tx *gorm.DB, since time.Time) (billingTimeline, error) {
 	timeline := billingTimeline{
 		freeMinutes: getSystemIntWithTx(ctx, tx, model.ConfigKeyBillingJobFreeMinutes, defaultBillingJobFreeMinutes),
 	}
-	price := query.Use(tx).Resource
-	rows, err := price.WithContext(ctx).Where(price.DeletedAt.IsNull()).Find()
+	var err error
+	timeline.prices, err = loadUnitPrices(ctx, query.Use(tx))
 	if err != nil {
 		return timeline, err
-	}
-	timeline.prices = make(map[string]int64, len(rows))
-	for _, row := range rows {
-		timeline.prices[row.ResourceName] = row.UnitPrice
 	}
 	timeline.enabled, err = billingEnabledTx(ctx, tx)
 	if err != nil {

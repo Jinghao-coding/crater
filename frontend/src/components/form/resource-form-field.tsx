@@ -18,7 +18,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { ChartNoAxesColumn, CircleHelpIcon, Plus, Trash2 } from 'lucide-react'
-import { ChangeEvent, KeyboardEvent, useEffect, useMemo } from 'react'
+import { ChangeEvent, KeyboardEvent, type ReactNode, useEffect, useMemo } from 'react'
 import {
   FieldPath,
   FieldPathByValue,
@@ -58,7 +58,13 @@ import {
   apiResourceVGPUList,
 } from '@/services/api/resource'
 
-import { ResourceSchema, TaskSchema, convertToResourceList, resourceSchema } from '@/utils/form'
+import {
+  ResourceSchema,
+  TaskSchema,
+  convertToResourceList,
+  gpuDependentDefaults,
+  resourceSchema,
+} from '@/utils/form'
 import { configGrafanaOverviewAtom } from '@/utils/store/config'
 
 import { Card, CardContent, CardHeader } from '../ui/card'
@@ -128,6 +134,7 @@ export function ResourceFormFields<T extends FieldValues>({
   extendedResources = true,
   gpuOptions,
   minimum = 0,
+  children,
 }: {
   form: UseFormReturn<T>
   name: FieldPathByValue<T, ResourceSchema>
@@ -135,6 +142,7 @@ export function ResourceFormFields<T extends FieldValues>({
   extendedResources?: boolean
   gpuOptions?: ComboboxItem<Resource>[]
   minimum?: number
+  children?: ReactNode
 }) {
   const { t } = useTranslation()
   const path = (field: string) => `${name}.${field}` as FieldPath<T>
@@ -256,12 +264,16 @@ export function ResourceFormFields<T extends FieldValues>({
                 current={field.value ?? ''}
                 disabled={gpuOptions?.length === 0}
                 handleSelect={(value) => {
+                  if (field.value === value) return
                   field.onChange(value)
                   if (extendedResources) {
-                    form.resetField(rdmaPath.rdmaEnabled)
-                    form.resetField(rdmaPath.rdmaLabel)
-                    form.resetField(vgpuPath.vgpuEnabled)
-                    form.resetField(vgpuPath.vgpuModels)
+                    for (const [fieldName, value] of Object.entries(gpuDependentDefaults)) {
+                      const fieldPath = path(fieldName)
+                      form.setValue(fieldPath, value as PathValue<T, typeof fieldPath>, {
+                        shouldDirty: true,
+                        shouldValidate: true,
+                      })
+                    }
                   }
                 }}
                 formTitle={t('resourceForm.gpuComboboxTitle')}
@@ -288,6 +300,7 @@ export function ResourceFormFields<T extends FieldValues>({
           vgpuPath={vgpuPath}
         />
       )}
+      {children}
       <div>
         <Sheet>
           <SheetTrigger asChild>

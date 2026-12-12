@@ -30,6 +30,7 @@ interface RemoteDataTableProps<TData, TValue> extends HTMLAttributes<HTMLDivElem
   briefChildren?: React.ReactNode
   withI18n?: boolean
   initialColumnVisibility?: VisibilityState
+  pageSizeOptions?: number[]
 }
 
 export function RemoteDataTable<TData, TValue>({
@@ -46,6 +47,7 @@ export function RemoteDataTable<TData, TValue>({
   withI18n = false,
   className,
   initialColumnVisibility = {},
+  pageSizeOptions,
 }: RemoteDataTableProps<TData, TValue>) {
   const [rowSelection, setRowSelection] = useState({})
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(initialColumnVisibility)
@@ -145,6 +147,7 @@ export function RemoteDataTable<TData, TValue>({
       refetch={() => void query.refetch()}
       dataUpdatedAt={query.dataUpdatedAt}
       totalItems={total}
+      pageSizeOptions={pageSizeOptions}
     >
       {children}
     </DataTableShell>

@@ -270,7 +270,7 @@ func TestServingPriceChangeDuringObservationGap(t *testing.T) {
 
 func TestServingUsagePersistsWhenSettlementFails(t *testing.T) {
 	svc, db := servingBillingFixture(t)
-	start := time.Now().UTC().Add(-time.Hour)
+	start := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
 	end := start.Add(time.Hour)
 	usage := &model.ServingUsage{
 		PodUID: "settlement-retry", DeploymentID: "deployment", UserID: 1, AccountID: 2,
