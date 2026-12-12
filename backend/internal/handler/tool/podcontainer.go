@@ -564,11 +564,16 @@ func (mgr *APIServerMgr) CreatePodNodeport(c *gin.Context) {
 		Protocol:   v1.ProtocolTCP,
 	}
 
+	owner, err := crclient.NodePortOwner(c, mgr.client, &pod,
+		metav1.NewControllerRef(&pod, v1.SchemeGroupVersion.WithKind("Pod")))
+	if err != nil {
+		resputil.HandleError(c, bizerr.Internal.K8sServiceError.Wrap(err, "could not look up the pod group"))
+		return
+	}
+
 	host, nodePort, err := mgr.serviceManager.CreateNodePort(
 		c,
-		[]metav1.OwnerReference{
-			*metav1.NewControllerRef(&pod, v1.SchemeGroupVersion.WithKind("Pod")),
-		},
+		[]metav1.OwnerReference{owner},
 		podSelector,
 		port,
 		pod.Labels[crclient.LabelKeyTaskUser],
